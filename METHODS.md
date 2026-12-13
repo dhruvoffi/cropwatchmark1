@@ -83,7 +83,7 @@ By country at harvest:
 
 Only countries with at least 10% skill, an AUC of 0.63 or more and 100+ test records get forecasts on the dashboard. The thresholds live in `config.py` and the list is recomputed on every run.
 
-## Things to try next
+## Upcoming updates
 
 - Detect planting and peak dates from the NDVI curve instead of relying on the approximate HarvestStat calendar.
 - Add drought-specific predictors: water balance (rain minus potential evaporation), longest dry spell, hot days, and ENSO indices for earlier lead times in southern Africa.
