@@ -22,7 +22,7 @@ Skill is the share of year-to-year yield variance explained beyond the trend. A 
 
 Accuracy varies a lot by country. It is reasonable in Zimbabwe (34% skill), Niger, Malawi, Angola, South Africa, Senegal and Somalia (10-16%), mostly rain-fed systems where drought drives bad years. Elsewhere the model does not beat the trend by enough to be useful, so the dashboard only shows forecasts for those seven countries. The threshold is at least 10% skill and an AUC of 0.63 at harvest, with 100+ test records.
 
-More detail in [docs/METHODS.md](docs/METHODS.md).
+More detail in [docs/METHODS.md](https://github.com/dhruvoffi/cropwatchmark1/blob/main/METHODS.md).
 
 ## How it works
 
