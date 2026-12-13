@@ -4,7 +4,7 @@ Forecasts of subnational cereal yields in sub-Saharan Africa from satellite and 
 
 For about 750 admin areas in 25 countries, the model predicts how far the season's yield will land from its long-run trend, with an 80% interval and the probability of a shortfall of 15% or more. Forecasts are made 1, 3 and 5 months after planting and at harvest, and rolled up to national production.
 
-**Dashboard:** https://YOUR_USERNAME.github.io/cropwatch/
+**Dashboard:** https://dhruvmanojoffi.github.io/cropwatch/
 
 ## Results
 
