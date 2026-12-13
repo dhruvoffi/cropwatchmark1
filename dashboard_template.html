@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CropWatch risk map</title>
+<meta name="claude:search" content="An interactive choropleth map of subnational cereal harvests across sub-Saharan Africa, coloured by how far each area's yield fell above or below its long-term trend. A year slider steps through history, and loading a model output file adds backtest and forecast views with shortfall probabilities. Resembles a famine early-warning map or crop monitor.">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0e1116);--ink:light-dark(#111,#eef0f3);--mut:light-dark(#5b6270,#9aa3b2);--line:light-dark(#e3e6eb,#262c36);--red:#e6261f;--blue:#0a5cff;--amber:#ffb400;--green:#00a05a;--panel:light-dark(#f6f7f9,#151a22)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Figtree,system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-weight:800;line-height:1.05;margin:0}
+.wrap{max-width:1240px;margin:0 auto;padding:0 20px}
+button,input,select{font:inherit;font-size:16px;color:inherit}
+:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{border-bottom:6px solid var(--red);padding:22px 0 18px}
+header h1{font-size:clamp(28px,4.4vw,46px);max-width:22ch}
+.sub{color:var(--mut);margin:10px 0 0;max-width:70ch}
+.badge{display:inline-block;font-size:13px;font-weight:600;padding:3px 10px;border-radius:99px;background:var(--amber);color:#111;margin-bottom:10px}
+.badge.live{background:var(--green);color:#fff}
+</style>
+<header><div class="wrap">
+  <span class="badge" id="badge">Observed yields only</span>
+  <h1 id="headline">Cereal harvests vs. trend across sub-Saharan Africa</h1>
+  <p class="sub" id="subline">Each area is coloured by how far its production-weighted cereal yield landed, or is forecast to land, above or below its own long-term trend. Backtests and forecasts are shown only for countries where the model passed its accuracy test; the rest are greyed out.</p>
+</div></header>
+
+<style>
+.bar{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center;padding:14px 0;border-bottom:1px solid var(--line)}
+.seg{display:inline-flex;border:2px solid var(--ink);border-radius:99px;overflow:hidden}
+.seg button{border:0;background:none;padding:8px 16px;min-height:44px;cursor:pointer;font-weight:600}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.seg button:disabled{opacity:.35;cursor:not-allowed}
+.yr{display:flex;align-items:center;gap:10px;flex:1 1 260px}
+.yr input{flex:1;accent-color:var(--red);height:44px}
+.yr b{font-size:24px;font-weight:800;width:3ch}
+.load{display:inline-flex;align-items:center;gap:8px;border:2px dashed var(--mut);border-radius:10px;padding:8px 14px;min-height:44px;cursor:pointer;font-weight:600}
+.load input{position:absolute;opacity:0;width:1px}
+</style>
+<div class="wrap bar">
+  <div class="seg" role="group" aria-label="View">
+    <button id="m-observed" aria-pressed="true">Observed</button>
+    <button id="m-backtest" disabled>Backtest</button>
+    <button id="m-forecast" disabled>Forecast</button>
+  </div>
+  <label class="yr" id="yrbox">Year <input type="range" id="year" min="2001" max="2026" value="2020" aria-label="Harvest year"><b id="yrlab">2020</b></label>
+  <label class="load">Load a newer run (dashboard_data.json)<input type="file" id="file" accept=".json,application/json"></label>
+</div>
+
+<style>
+.main{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:20px;padding:18px 0}
+#map{height:min(68vh,640px);min-height:380px;border-radius:14px;background:var(--panel)}
+.leaflet-container{background:var(--panel);font:inherit}
+.figs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:14px}
+.fig{background:var(--panel);border-radius:12px;padding:10px 12px}
+.fig b{display:block;font-size:28px;font-weight:800;line-height:1.1}
+.fig span{font-size:13px;color:var(--mut)}
+.legend{display:flex;height:12px;border-radius:6px;overflow:hidden;margin:6px 0 2px}
+.legend i{flex:1}
+.lgl{display:flex;justify-content:space-between;font-size:13px;color:var(--mut)}
+h2{font-size:20px;margin:18px 0 8px}
+.rows{max-height:330px;overflow:auto;padding-right:4px}
+.row{display:grid;grid-template-columns:8.5em minmax(0,1fr) 3.6em;gap:8px;align-items:center;font-size:14px;padding:3px 0}
+.row .t{position:relative;height:14px;background:var(--panel);border-radius:3px}
+.row .t::after{content:"";position:absolute;left:50%;top:-2px;bottom:-2px;border-left:1px solid var(--mut)}
+.row .f{position:absolute;top:0;bottom:0;border-radius:3px}
+.row em{font-style:normal;text-align:right;font-variant-numeric:tabular-nums}
+.empty{color:var(--mut);font-size:14px}
+.tags{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 0}
+.tags span{font-size:13px;padding:2px 8px;border-radius:99px;background:var(--panel);color:var(--mut)}
+@media(max-width:860px){.main{grid-template-columns:minmax(0,1fr)}#map{height:55vh}}
+</style>
+<div class="wrap main">
+  <div id="map" role="img" aria-label="Map of admin areas coloured by yield anomaly"></div>
+  <aside>
+    <div class="figs">
+      <div class="fig"><b id="f1">–</b><span id="f1l">areas mapped</span></div>
+      <div class="fig"><b id="f2" style="color:var(--red)">–</b><span id="f2l">10%+ below trend</span></div>
+      <div class="fig"><b id="f3">–</b><span id="f3l">25%+ below trend</span></div>
+    </div>
+    <div class="legend" id="legend"></div>
+    <div class="lgl"><span>−40% or worse</span><span>trend</span><span>+40%</span></div>
+    <h2 id="ctitle">National cereal production vs. trend</h2>
+    <div class="rows" id="countries"></div>
+    <div id="untrusted"></div>
+  </aside>
+</div>
+
+<style>
+.detail{border-top:1px solid var(--line);padding:18px 0}
+.detail h2{margin-top:0}
+#spark{width:100%;height:200px;display:block}
+.note{font-size:13px;color:var(--mut)}
+</style>
+<section class="wrap detail">
+  <h2 id="dtitle">Click an area on the map</h2>
+  <p class="note" id="dnote">Its yearly harvest anomaly appears here, with model predictions when a model output is loaded.</p>
+  <svg id="spark" aria-label="Yield anomaly time series"></svg>
+</section>
+
+<style>
+.metrics{background:var(--ink);color:var(--bg);padding:26px 0;margin-top:8px}
+.metrics h2{margin:0 0 6px;font-size:26px}
+.metrics p{margin:0 0 14px;opacity:.8;max-width:70ch}
+.mgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px}
+.mgrid div{border-top:4px solid var(--amber);padding-top:8px}
+.mgrid b{font-size:30px;font-weight:800;display:block}
+.mgrid span{font-size:14px;opacity:.8}
+.metrics h3{font-size:18px;font-weight:800;margin:26px 0 10px}
+.tl{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.tl div{border-left:4px solid var(--green);padding-left:10px}
+.tl b{display:block;font-size:18px}.tl span{font-size:14px;opacity:.8}
+.crit{font-size:14px;opacity:.7;margin-top:14px}
+</style>
+<section class="metrics" id="metrics" hidden><div class="wrap">
+  <h2>How accurate is the model?</h2>
+  <p>Forward-chaining backtest: each year is predicted by a model trained only on earlier years, at harvest time (end of season).</p>
+  <div class="mgrid" id="mgrid"></div>
+  <div id="trustlist"></div>
+</div></section>
+
+<style>
+footer{padding:22px 0 40px;font-size:14px;color:var(--mut)}
+footer a{color:inherit}
+</style>
+<footer class="wrap">
+  <p>Anomaly = observed yield vs. the area's own linear trend, weighted by expected production across maize, sorghum, millet, rice, wheat, teff and barley; irrigated systems excluded. Observed view uses a full-period trend for description; the model uses past-years-only trends. Crop data: <a href="https://github.com/HarvestStat/HarvestStat-Africa">HarvestStat Africa</a> (Lee et al. 2025, CC-BY-4.0). Boundaries: FEWS NET via HarvestStat.</p>
+</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const pctf = v => v == null ? '–' : (v > 0 ? '+' : '') + Math.round(v * 100) + '%';
+const STOPS = [[-0.4,'#9e0f0a'],[-0.25,'#e6261f'],[-0.1,'#ff9a6b'],[0,'#e9e6df'],[0.1,'#9cc0ff'],[0.25,'#3d7fff'],[0.4,'#0a3fb0']];
+function color(v){
+  if (v == null) return null;
+  for (let i = 0; i < STOPS.length - 1; i++) if (v < (STOPS[i][0] + STOPS[i+1][0]) / 2) return STOPS[i][1];
+  return STOPS[STOPS.length - 1][1];
+}
+$('legend').innerHTML = STOPS.map(s => `<i style="background:${s[1]}"></i>`).join('');
+
+let D = null, mode = 'observed', year = 2020, layer = null, selected = null, TRUST = null;
+const NOTE = 'Insufficient accuracy in testing';
+const modelView = () => mode !== 'observed';
+const trusted = c => !TRUST || TRUST.has(c);
+const hidden = f => modelView() && !trusted(f.properties.country);
+const short = c => c.replace(', United Republic of', '').replace(', The Democratic Republic of the', ' (DRC)');
+const map = L.map('map', {preferCanvas: true, zoomSnap: 0.25, attributionControl: false}).setView([3, 20], 3);
+
+function val(fnid){
+  if (mode === 'observed') return D.observed[fnid]?.[year] ?? null;
+  if (mode === 'backtest') return D.backtest[fnid]?.[year]?.pct ?? null;
+  return D.forecast[fnid]?.pct ?? null;
+}
+function style(f){
+  if (hidden(f)) return {weight: 0.5, color: '#8a909a', fillColor: '#9aa3b2', fillOpacity: 0.25, opacity: 1, dashArray: '2 3'};
+  const c = color(val(f.properties.fnid));
+  return {weight: f.properties.fnid === selected ? 2.5 : 0.5, color: f.properties.fnid === selected ? '#111' : '#8a909a',
+          fillColor: c || 'transparent', fillOpacity: c ? 0.9 : 0, opacity: 1};
+}
+function name(p){ return [p.admin_2 && p.admin_2 !== 'none' ? p.admin_2 : null, p.admin_1, p.country].filter(Boolean).join(', '); }
+
+function render(){
+  if (!D) return;
+  layer.setStyle(style);
+  const vals = D.geojson.features.filter(f => !hidden(f)).map(f => val(f.properties.fnid)).filter(v => v != null);
+  const n10 = vals.filter(v => v <= -0.1).length, n25 = vals.filter(v => v <= -0.25).length;
+  $('f1').textContent = vals.length;
+  $('f2').textContent = vals.length ? Math.round(100 * n10 / vals.length) + '%' : '–';
+  $('f3').textContent = vals.length ? Math.round(100 * n25 / vals.length) + '%' : '–';
+  const when = mode === 'forecast' ? `Forecast as of ${D.forecast_as_of}` : String(year);
+  const verb = mode === 'observed' ? 'harvested' : mode === 'backtest' ? 'were predicted' : 'are forecast';
+  const scope = modelView() && TRUST ? ` in the ${TRUST.size} reliable countries` : '';
+  $('headline').textContent = vals.length
+    ? `${when}: ${n10} of ${vals.length} areas${scope} ${verb} at least 10% below trend`
+    : `${when}: no data for this view`;
+  $('yrbox').style.visibility = mode === 'forecast' ? 'hidden' : 'visible';
+  // country rows
+  let rows = [];
+  if (mode === 'observed') rows = Object.entries(D.observed_country).map(([c, y]) => [c, y[year]]);
+  else if (mode === 'forecast') rows = Object.entries(D.forecast_country || {}).map(([c, r]) => [c, r.pct]);
+  else {
+    const agg = {};
+    for (const f of D.geojson.features) {
+      const r = D.backtest[f.properties.fnid]?.[year]; if (!r || r.pct == null) continue;
+      (agg[f.properties.country] ||= []).push(r.pct);
+    }
+    rows = Object.entries(agg).map(([c, a]) => [c, a.reduce((s, x) => s + x, 0) / a.length]);
+  }
+  rows = rows.filter(r => r[1] != null && (!modelView() || trusted(r[0]))).sort((a, b) => a[1] - b[1]);
+  const left = modelView() && TRUST ? [...new Set(D.geojson.features.map(f => f.properties.country))].filter(c => !TRUST.has(c)).sort() : [];
+  $('ctitle').textContent = mode === 'backtest' ? 'Predicted, average across areas' : 'National cereal production vs. trend';
+  $('countries').innerHTML = rows.length ? rows.map(([c, v]) => {
+    const w = Math.min(Math.abs(v), 0.6) / 0.6 * 50;
+    const pos = v < 0 ? `right:50%;width:${w}%` : `left:50%;width:${w}%`;
+    return `<div class="row"><span>${esc(short(c))}</span><div class="t"><div class="f" style="${pos};background:${color(v)}"></div></div><em>${pctf(v)}</em></div>`;
+  }).join('') : '<p class="empty">No national figures for this view.</p>';
+  $('untrusted').innerHTML = left.length
+    ? `<h2>${NOTE}</h2><p class="empty">Forecasts hidden: in the 2010-2023 backtest the model did not reliably beat the trend here.</p><p class="tags">${left.map(c => `<span>${esc(short(c))}</span>`).join('')}</p>` : '';
+  if (selected) detail(selected);
+}
+
+function detail(fnid){
+  const f = D.geojson.features.find(x => x.properties.fnid === fnid); if (!f) return;
+  $('dtitle').textContent = name(f.properties);
+  if (!trusted(f.properties.country)) {
+    const m = D.metrics?.by_country?.[f.properties.country];
+    $('dnote').textContent = `${NOTE}. ${m ? `In the backtest the model explained ${Math.round(m.skill * 100)}% of yield swings beyond trend here (reliable countries: 10% or more), so no forecast is shown.` : 'There were no past seasons to test the model on here, so no forecast is shown.'} Bars show observed history only.`;
+    drawSpark(fnid, true);
+    return;
+  }
+  const fc = D.forecast[fnid];
+  $('dnote').textContent = fc
+    ? `Forecast as of ${D.forecast_as_of}: ${pctf(fc.pct)} vs trend (80% range ${pctf(fc.p10)} to ${pctf(fc.p90)}), ${Math.round(fc.prob * 100)}% chance of a 15%+ shortfall. Crops: ${fc.crops}.`
+    : 'Observed production-weighted cereal yield vs. trend' + (Object.keys(D.backtest).length ? '; dashed line and band = backtest prediction and 80% range.' : '.');
+  drawSpark(fnid);
+}
+
+function drawSpark(fnid, noModel){
+  const svg = $('spark'), W = svg.clientWidth || 600, H = 200, P = {l: 44, r: 24, t: 12, b: 26};
+  const ys = D.years, obs = D.observed[fnid] || {}, bt = noModel ? {} : (D.backtest[fnid] || {});
+  const x = y => P.l + (y - ys[0]) / Math.max(1, ys[ys.length - 1] - ys[0]) * (W - P.l - P.r);
+  const lim = 0.8, yv = v => P.t + (lim - Math.max(-lim, Math.min(lim, v))) / (2 * lim) * (H - P.t - P.b);
+  let s = '';
+  for (const g of [-0.5, -0.25, 0, 0.25, 0.5]) s += `<line x1="${P.l}" x2="${W - P.r}" y1="${yv(g)}" y2="${yv(g)}" stroke="currentColor" stroke-opacity="${g ? .12 : .4}"/><text x="${P.l - 6}" y="${yv(g) + 4}" font-size="12" text-anchor="end" fill="currentColor" opacity=".6">${pctf(g)}</text>`;
+  for (let y = ys[0]; y <= ys[ys.length - 1]; y += 5) s += `<text x="${x(y)}" y="${H - 6}" font-size="12" text-anchor="middle" fill="currentColor" opacity=".6">${y}</text>`;
+  const bw = Math.max(3, (W - P.l - P.r) / ys.length * 0.6);
+  for (const y of ys) {
+    const r = bt[y]; if (!r) continue;
+    s += `<rect x="${x(y) - bw / 2}" width="${bw}" y="${yv(r.p90)}" height="${Math.max(1, yv(r.p10) - yv(r.p90))}" fill="#ffb400" opacity=".35"/>`;
+  }
+  for (const y of ys) {
+    const v = obs[y]; if (v == null) continue;
+    s += `<rect x="${x(y) - bw / 2}" width="${bw}" y="${Math.min(yv(v), yv(0))}" height="${Math.abs(yv(v) - yv(0))}" fill="${color(v)}"${y == year && mode !== 'forecast' ? ' stroke="currentColor" stroke-width="2"' : ''}/>`;
+  }
+  const pts = ys.filter(y => bt[y]?.pct != null).map(y => `${x(y)},${yv(bt[y].pct)}`);
+  if (pts.length) s += `<polyline points="${pts.join(' ')}" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="5 4"/>`;
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  svg.innerHTML = s;
+}
+const ro = new ResizeObserver(() => selected && detail(selected)); ro.observe($('spark'));
+
+function setMode(m){
+  mode = m;
+  if (m === 'backtest') {
+    const yrs = new Set(); for (const v of Object.values(D.backtest)) for (const y in v) yrs.add(+y);
+    if (yrs.size && !yrs.has(year)) { year = Math.max(...yrs); $('year').value = year; $('yrlab').textContent = year; }
+  }
+  for (const k of ['observed', 'backtest', 'forecast']) $('m-' + k).setAttribute('aria-pressed', k === m);
+  render();
+}
+for (const k of ['observed', 'backtest', 'forecast']) $('m-' + k).addEventListener('click', () => setMode(k));
+$('year').addEventListener('input', e => { year = +e.target.value; $('yrlab').textContent = year; render(); });
+
+function load(data, live){
+  D = data;
+  D.backtest ||= {}; D.forecast ||= {}; D.observed_country ||= {};
+  TRUST = Array.isArray(D.metrics?.trusted_countries) ? new Set(D.metrics.trusted_countries) : null;
+  if (layer) map.removeLayer(layer);
+  layer = L.geoJSON(D.geojson, {style, onEachFeature: (f, l) => {
+    l.on('click', () => { selected = f.properties.fnid; render(); });
+    l.bindTooltip(() => `${esc(name(f.properties))}<br><b>${hidden(f) ? NOTE : pctf(val(f.properties.fnid))}</b>`, {sticky: true});
+  }}).addTo(map);
+  map.fitBounds(layer.getBounds(), {padding: [10, 10]});
+  const yr = $('year'); yr.min = D.years[0]; yr.max = D.years[D.years.length - 1];
+  const hasBt = Object.keys(D.backtest).length > 0, hasFc = Object.keys(D.forecast).length > 0;
+  if (!live) { year = Math.min(2022, D.years[D.years.length - 1]); }
+  yr.value = year; $('yrlab').textContent = year;
+  $('m-backtest').disabled = !hasBt; $('m-forecast').disabled = !hasFc;
+  const b = $('badge');
+  if (D.meta?.source === 'synthetic-test') { b.textContent = 'Test run with fake data'; b.className = 'badge'; }
+  else if (hasBt || hasFc) { b.textContent = 'Model output loaded'; b.className = 'badge live'; }
+  else { b.textContent = 'Observed yields only'; b.className = 'badge'; }
+  const m = D.metrics || {};
+  $('metrics').hidden = m.skill_vs_trend == null;
+  if (m.skill_vs_trend != null) {
+    const nat = m.national?.end || {};
+    const cards = [
+      [Math.round(m.skill_vs_trend * 100) + '%', 'of year-to-year yield variation explained beyond trend (area level)'],
+      [m.shortfall_auc?.toFixed(2), 'shortfall detection AUC (0.5 = chance)'],
+      [Math.round(m.medape_yield_model * 100) + '%', `median yield error (trend alone: ${Math.round(m.medape_yield_trend * 100)}%)`],
+      [nat.corr != null ? nat.corr.toFixed(2) : '–', 'correlation of predicted vs actual national production anomalies'],
+      [Math.round(m.interval80_coverage * 100) + '%', 'of outcomes inside the 80% range'],
+    ];
+    $('mgrid').innerHTML = cards.map(([v, l]) => `<div><b>${esc(v)}</b><span>${esc(l)}</span></div>`).join('');
+    const bc = D.metrics.by_country || {};
+    $('trustlist').innerHTML = TRUST ? `<h3>Reliable countries: forecasts shown</h3><div class="tl">${[...TRUST].sort((a, b) => (bc[b]?.skill ?? 0) - (bc[a]?.skill ?? 0)).map(c =>
+      `<div><b>${esc(short(c))}</b><span>${bc[c] ? `${Math.round(bc[c].skill * 100)}% skill · AUC ${bc[c].auc.toFixed(2)}` : ''}</span></div>`).join('')}</div><p class="crit">Reliable = at least 10% skill over trend and shortfall AUC of 0.63 or more at harvest, with 100+ test records. Other countries: ${NOTE.toLowerCase()}.</p>` : '';
+  }
+  setMode(hasFc && live ? 'forecast' : 'observed');
+}
+
+$('file').addEventListener('change', async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try { load(JSON.parse(await f.text()), true); }
+  catch (err) { $('headline').textContent = 'Could not read that file: ' + err.message; }
+});
+
+$('headline').textContent = 'Loading map data…';
+fetch('dashboard_data.json').then(r => r.json()).then(d => load(d, true))
+  .catch(err => { $('headline').textContent = 'Could not load map data: ' + err.message; });
+}
+</script>
+</body>
+</html>
